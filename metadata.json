@@ -1,0 +1,8 @@
+{
+  "name": "Database Layanan Terintegrasi Tamantri",
+  "description": "Sistem layanan tamu dan administrasi terpadu SD Negeri Kotalama 3 Kota Malang dengan integrasi dua arah Google Spreadsheet melalui Google Apps Script.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
