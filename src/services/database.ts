@@ -45,12 +45,70 @@ function generateTicketId(existingCount: number): string {
 }
 
 const ENV_APPS_SCRIPT_URL = (import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
+const ENV_SPREADSHEET_URL = (import.meta.env.VITE_SPREADSHEET_URL || '').trim();
+
+let runtimeAppsScriptUrl = '';
+let runtimeSpreadsheetUrl = '';
+let runtimeConfigPromise: Promise<void> | null = null;
+
+/**
+ * Loads optional global /config.json bundled in public/config.json so that
+ * any computer or smartphone opening a GitHub Pages deployment automatically
+ * connects to the school's Google Spreadsheet without local setup.
+ */
+export async function loadRuntimeConfig(): Promise<void> {
+  if (runtimeConfigPromise) return runtimeConfigPromise;
+
+  runtimeConfigPromise = (async () => {
+    try {
+      const base = import.meta.env.BASE_URL || './';
+      const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+      const configUrl = `${normalizedBase}config.json?_t=${Date.now()}`;
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 6000);
+      try {
+        const res = await fetch(configUrl, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          appsScriptUrl?: string;
+          spreadsheetUrl?: string;
+        };
+        const candidateScript = String(data?.appsScriptUrl || '').trim();
+        if (
+          candidateScript &&
+          /^https:\/\/script\.google\.com\//i.test(candidateScript) &&
+          !candidateScript.endsWith('/dev')
+        ) {
+          runtimeAppsScriptUrl = candidateScript;
+        }
+        const candidateSheet = String(data?.spreadsheetUrl || '').trim();
+        if (candidateSheet) {
+          runtimeSpreadsheetUrl = candidateSheet;
+        }
+      } finally {
+        window.clearTimeout(timer);
+      }
+    } catch {
+      // Optional config.json may not exist or be empty; continue cleanly
+    }
+  })();
+
+  return runtimeConfigPromise;
+}
 
 export function syncAppsScriptUrlFromLocation(): string {
   try {
     const params = new URLSearchParams(window.location.search);
     const paramUrl = (params.get('api') || params.get('script') || '').trim();
-    if (paramUrl && /^https:\/\/script\.google\.com\//i.test(paramUrl)) {
+    if (
+      paramUrl &&
+      /^https:\/\/script\.google\.com\//i.test(paramUrl) &&
+      !paramUrl.endsWith('/dev')
+    ) {
       localStorage.setItem(STORAGE_APPS_SCRIPT_URL, paramUrl);
       return paramUrl;
     }
@@ -67,6 +125,7 @@ export function getStoredAppsScriptUrl(): string {
   } catch {
     // Ignore storage errors
   }
+  if (runtimeAppsScriptUrl) return runtimeAppsScriptUrl;
   return ENV_APPS_SCRIPT_URL;
 }
 
@@ -85,10 +144,13 @@ export function setStoredAppsScriptUrl(url: string): void {
 
 export function getStoredSpreadsheetUrl(): string {
   try {
-    return (localStorage.getItem(STORAGE_SPREADSHEET_URL) || '').trim();
+    const stored = (localStorage.getItem(STORAGE_SPREADSHEET_URL) || '').trim();
+    if (stored) return stored;
   } catch {
-    return '';
+    // Ignore storage errors
   }
+  if (runtimeSpreadsheetUrl) return runtimeSpreadsheetUrl;
+  return ENV_SPREADSHEET_URL;
 }
 
 export function setStoredSpreadsheetUrl(url: string): void {
@@ -169,6 +231,10 @@ function normalizeStatus(raw: unknown): ServiceStatus {
   return 'Menunggu';
 }
 
+function stripSheetQuote(val: unknown): string {
+  return String(val ?? '').replace(/^'+/, '').trim();
+}
+
 function normalizeSnapshot(raw: Partial<DatabaseSnapshot>): DatabaseSnapshot {
   const p = raw.pengaturan || ({} as Partial<PengaturanTampilan>);
   const pengaturan: PengaturanTampilan = {
@@ -191,11 +257,11 @@ function normalizeSnapshot(raw: Partial<DatabaseSnapshot>): DatabaseSnapshot {
 
   const dataLayanan: DataLayanan[] = Array.isArray(raw.dataLayanan)
     ? raw.dataLayanan.map((d, idx) => ({
-        ID_Tiket: String(d.ID_Tiket || `TM-${idx + 1}`),
-        Waktu: String(d.Waktu || ''),
+        ID_Tiket: stripSheetQuote(d.ID_Tiket) || `TM-${idx + 1}`,
+        Waktu: stripSheetQuote(d.Waktu),
         Nama_Lengkap: String(d.Nama_Lengkap || ''),
         Alamat: String(d.Alamat || ''),
-        No_HP: String(d.No_HP || '-'),
+        No_HP: stripSheetQuote(d.No_HP) || '-',
         Jenis_Layanan: String(d.Jenis_Layanan || 'Layanan Lainnya'),
         Tujuan: String(d.Tujuan || ''),
         Status: normalizeStatus(d.Status),
@@ -221,6 +287,48 @@ function normalizeSnapshot(raw: Partial<DatabaseSnapshot>): DatabaseSnapshot {
 }
 
 /**
+ * Fetch wrapper tailored for Google Apps Script Web Apps:
+ * - Always uses credentials: 'omit' to prevent multi-Google-account Chrome redirects to HTML login pages
+ * - Enforces a clean timeout via AbortController so cold starts don't hang forever
+ * - Produces clear Indonesian guidance for offline/network/CORS failures
+ */
+async function fetchAppsScriptWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 25000
+): Promise<Response> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error(
+      'Perangkat sedang offline. Periksa koneksi internet Anda lalu coba kirim kembali.'
+    );
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...init,
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error(
+        'Waktu tunggu ke server Google Spreadsheet habis (timeout). Silakan coba beberapa saat lagi.'
+      );
+    }
+    throw new Error(
+      'Tidak dapat menjangkau server Google Apps Script. Pastikan koneksi internet aktif, URL berakhiran /exec, dan izin Web App disetel ke "Anyone" (Siapa saja).'
+    );
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/**
  * Mandatory CORS-safe POST helper for Google Apps Script Web Apps.
  * Uses 'Content-Type': 'text/plain;charset=utf-8' to avoid CORS preflight blockage.
  */
@@ -234,9 +342,8 @@ async function postToAppsScript<T = Record<string, unknown>>(
     );
   }
 
-  const response = await fetch(url, {
+  const response = await fetchAppsScriptWithTimeout(url, {
     method: 'POST',
-    redirect: 'follow',
     headers: {
       'Content-Type': 'text/plain;charset=utf-8',
     },
@@ -253,7 +360,7 @@ async function postToAppsScript<T = Record<string, unknown>>(
     parsed = JSON.parse(text) as Record<string, unknown>;
   } catch {
     throw new Error(
-      'Respons dari Google Apps Script bukan JSON yang valid. Pastikan Web App sudah di-deploy dengan akses "Anyone" (Siapa saja) dan URL berakhiran /exec.'
+      'Respons dari Google Apps Script bukan JSON yang valid. Pastikan fungsi inisialisasiDatabase sudah dijalankan sekali, Web App di-deploy dengan Execute as: Me dan Who has access: Anyone (Siapa saja), serta URL berakhiran /exec.'
     );
   }
 
@@ -290,9 +397,9 @@ export async function fetchDatabase(overrideUrl?: string): Promise<DatabaseSnaps
   }
 
   const sep = url.includes('?') ? '&' : '?';
-  const response = await fetch(`${url}${sep}_t=${Date.now()}`, {
+  const response = await fetchAppsScriptWithTimeout(`${url}${sep}_t=${Date.now()}`, {
     method: 'GET',
-    redirect: 'follow',
+    cache: 'no-store',
   });
 
   if (!response.ok) {
@@ -305,7 +412,7 @@ export async function fetchDatabase(overrideUrl?: string): Promise<DatabaseSnaps
     parsed = JSON.parse(text) as Partial<DatabaseSnapshot> & { message?: string };
   } catch {
     throw new Error(
-      'Format data tidak valid. Pastikan URL berakhiran /exec dan izin deployment diatur ke "Anyone" (Siapa saja).'
+      'Format data tidak valid. Pastikan URL berakhiran /exec, inisialisasiDatabase telah dijalankan, dan izin deployment diatur ke "Anyone" (Siapa saja).'
     );
   }
 
@@ -421,29 +528,49 @@ export async function submitGuestLayanan(payload: NewLayananPayload): Promise<Da
     return record;
   }
 
-  const res = await postToAppsScript<{
-    status: string;
-    data?: Partial<DataLayanan>;
-    idTiket?: string;
-    ID_Tiket?: string;
-    waktu?: string;
-    Waktu?: string;
-  }>(url, {
+  const requestBody = {
     action: 'tambah_layanan',
     nama: payload.nama.trim(),
     alamat: payload.alamat.trim(),
     noHp: payload.noHp.trim() || '-',
     jenisLayanan: payload.jenisLayanan,
     tujuan: payload.tujuan.trim(),
-  });
+  };
+
+  type SubmitRes = {
+    status: string;
+    data?: Partial<DataLayanan>;
+    idTiket?: string;
+    ID_Tiket?: string;
+    waktu?: string;
+    Waktu?: string;
+  };
+
+  // Automatic 1x retry with backoff handles Google Apps Script cold starts;
+  // Code.gs deduplicates matching requests within 90 seconds so no duplicate tickets occur.
+  let res: SubmitRes;
+  try {
+    res = await postToAppsScript<SubmitRes>(url, requestBody);
+  } catch (firstErr) {
+    const msg = firstErr instanceof Error ? firstErr.message : '';
+    const isTransient =
+      /timeout|menjangkau|HTTP 5\d\d|HTTP 429|sibuk/i.test(msg);
+    if (!isTransient || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      throw firstErr;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 1200));
+    res = await postToAppsScript<SubmitRes>(url, requestBody);
+  }
 
   const d = res.data || {};
   return {
-    ID_Tiket: String(d.ID_Tiket || res.ID_Tiket || res.idTiket || generateTicketId(Date.now() % 9000)),
-    Waktu: String(d.Waktu || res.Waktu || res.waktu || nowFormatted()),
+    ID_Tiket:
+      stripSheetQuote(d.ID_Tiket || res.ID_Tiket || res.idTiket) ||
+      generateTicketId(Date.now() % 9000),
+    Waktu: stripSheetQuote(d.Waktu || res.Waktu || res.waktu) || nowFormatted(),
     Nama_Lengkap: d.Nama_Lengkap || payload.nama.trim(),
     Alamat: d.Alamat || payload.alamat.trim(),
-    No_HP: d.No_HP || payload.noHp.trim() || '-',
+    No_HP: stripSheetQuote(d.No_HP) || payload.noHp.trim() || '-',
     Jenis_Layanan: d.Jenis_Layanan || payload.jenisLayanan,
     Tujuan: d.Tujuan || payload.tujuan.trim(),
     Status: normalizeStatus(d.Status || 'Menunggu'),

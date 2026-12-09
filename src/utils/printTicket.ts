@@ -11,11 +11,13 @@ function escapeHtml(value: string): string {
 }
 
 function toAbsoluteUrl(pathOrUrl: string): string {
-  const val = (pathOrUrl || '').trim();
-  if (!val) return `${window.location.origin}${DEFAULT_LOGO_URL}`;
+  const val = (pathOrUrl || '').trim() || DEFAULT_LOGO_URL;
   if (/^https?:\/\//i.test(val) || val.startsWith('data:')) return val;
-  if (val.startsWith('/')) return `${window.location.origin}${val}`;
-  return `${window.location.origin}/${val}`;
+  try {
+    return new URL(val, window.location.href).toString();
+  } catch {
+    return `${window.location.origin}/${val.replace(/^\/+/, '')}`;
+  }
 }
 
 /**

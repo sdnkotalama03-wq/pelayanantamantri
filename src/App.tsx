@@ -14,6 +14,7 @@ import {
   fetchDatabase,
   getConnectionMode,
   getStoredAppsScriptUrl,
+  loadRuntimeConfig,
   syncAppsScriptUrlFromLocation,
 } from './services/database';
 import type {
@@ -143,7 +144,17 @@ export default function App() {
   );
 
   useEffect(() => {
-    void loadDatabase(false);
+    let active = true;
+    (async () => {
+      await loadRuntimeConfig();
+      syncAppsScriptUrlFromLocation();
+      if (!active) return;
+      setConnectionMode(getConnectionMode());
+      await loadDatabase(false);
+    })();
+    return () => {
+      active = false;
+    };
   }, [loadDatabase]);
 
   // Online real-time two-way sync every 10 seconds + on focus / reconnect

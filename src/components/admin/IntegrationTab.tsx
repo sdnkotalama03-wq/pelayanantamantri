@@ -8,13 +8,15 @@ import {
   Code2,
   Copy,
   Database,
+  Download,
   ExternalLink,
+  Globe,
   Link2,
   Loader2,
   RefreshCw,
   Unlink,
 } from 'lucide-react';
-import { buildAppsScriptCode } from '../../data/defaults';
+import { buildAppsScriptCode, extractSpreadsheetId } from '../../data/defaults';
 import {
   fetchDatabase,
   getLocalDemoRecordCount,
@@ -56,8 +58,16 @@ export function IntegrationTab({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
 
-  const dynamicScriptCode = useMemo(() => buildAppsScriptCode(jenisLayanan), [jenisLayanan]);
-  const normalizedSheetHref = normalizeSpreadsheetLink(sheetInput || spreadsheetUrl);
+  const effectiveSheetTarget = sheetInput.trim() || spreadsheetUrl || '';
+  const detectedSheetId = useMemo(
+    () => extractSpreadsheetId(effectiveSheetTarget),
+    [effectiveSheetTarget]
+  );
+  const dynamicScriptCode = useMemo(
+    () => buildAppsScriptCode(jenisLayanan, effectiveSheetTarget),
+    [jenisLayanan, effectiveSheetTarget]
+  );
+  const normalizedSheetHref = normalizeSpreadsheetLink(effectiveSheetTarget);
   const localRecordCount = getLocalDemoRecordCount();
 
   const handleSaveAndTest = async (e: FormEvent) => {
@@ -211,6 +221,48 @@ export function IntegrationTab({
     }
   };
 
+  const handleDownloadGitHubConfig = () => {
+    const activeScript = (scriptUrl.trim() || getStoredAppsScriptUrl()).trim();
+    if (!activeScript) {
+      onNotify(
+        'error',
+        'URL Apps Script Belum Diisi',
+        'Masukkan dan uji URL Web App /exec terlebih dahulu sebelum mengunduh config.json.'
+      );
+      return;
+    }
+    if (activeScript.endsWith('/dev')) {
+      onNotify(
+        'error',
+        'Gunakan URL /exec',
+        'Pastikan URL Web App berakhiran /exec agar bisa diakses publik dari GitHub Pages.'
+      );
+      return;
+    }
+
+    const payload = {
+      appsScriptUrl: activeScript,
+      spreadsheetUrl: normalizeSpreadsheetLink(effectiveSheetTarget),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], {
+      type: 'application/json;charset=utf-8',
+    });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = 'config.json';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(objectUrl);
+
+    onNotify(
+      'success',
+      'File config.json Diunduh',
+      'Letakkan file ini di folder public/config.json pada repositori GitHub Anda agar semua komputer otomatis terhubung ke Spreadsheet.'
+    );
+  };
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
@@ -246,14 +298,15 @@ export function IntegrationTab({
               />
               <p className="mt-1 text-[11px] text-slate-500">
                 Permintaan POST menggunakan header{' '}
-                <span className="font-mono">text/plain;charset=utf-8</span> agar bebas blokir CORS, dan aplikasi menyegarkan data secara otomatis setiap 30 detik.
+                <span className="font-mono">text/plain;charset=utf-8</span> dan{' '}
+                <span className="font-mono">credentials: omit</span> agar bebas error CORS atau bentrok multi-akun Google, serta otomatis menyegarkan data setiap 10 detik.
               </p>
             </div>
 
             <div>
               <label htmlFor="sheet-url" className="block text-xs font-semibold text-slate-700">
                 Tautan atau ID Google Spreadsheet{' '}
-                <span className="font-normal text-slate-400">(Opsional, otomatis terisi saat terhubung)</span>
+                <span className="font-normal text-slate-400">(Disarankan — otomatis ditanam ke Code.gs)</span>
               </label>
               <input
                 id="sheet-url"
@@ -263,6 +316,11 @@ export function IntegrationTab({
                 placeholder="https://docs.google.com/spreadsheets/d/... atau ID Spreadsheet"
                 className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-navy-800 focus:outline-none focus:ring-2 focus:ring-navy-800/15"
               />
+              {detectedSheetId && (
+                <p className="mt-1 text-[11px] text-emerald-700">
+                  ID Spreadsheet terdeteksi (<span className="font-mono">{detectedSheetId.slice(0, 12)}...</span>) dan otomatis disisipkan ke kode <span className="font-mono">Code.gs</span> di bawah.
+                </p>
+              )}
             </div>
           </div>
 
@@ -381,7 +439,7 @@ export function IntegrationTab({
         {/* Short Sync Guide */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 xl:col-span-5">
           <h3 className="font-display text-sm font-bold text-slate-900">
-            Langkah Sinkronisasi Dua Arah Spreadsheet
+            Langkah Pemasangan Apps Script Anti-Error
           </h3>
           <ol className="mt-4 space-y-3 text-xs leading-relaxed text-slate-700">
             <li className="flex gap-3">
@@ -390,7 +448,7 @@ export function IntegrationTab({
               </span>
               <span>
                 Buka Google Spreadsheet sekolah Anda, lalu klik menu{' '}
-                <strong className="text-slate-900">Ekstensi &gt; Apps Script</strong>.
+                <strong className="text-slate-900">Ekstensi &gt; Apps Script</strong> (atau salin tautan Spreadsheet ke kolom sebelah kiri agar ID otomatis tertanam).
               </span>
             </li>
             <li className="flex gap-3">
@@ -398,9 +456,10 @@ export function IntegrationTab({
                 2
               </span>
               <span>
-                Hapus isi bawaan pada file <span className="font-mono">Code.gs</span>, klik tombol{' '}
-                <strong className="text-slate-900">Salin Kode Code.gs</strong> di bawah, tempelkan, lalu simpan. Kode sudah mencakup seluruh{' '}
-                <strong>{jenisLayanan.length} jenis layanan</strong> Anda saat ini.
+                Hapus isi bawaan <span className="font-mono">Code.gs</span>, tempel kode hasil{' '}
+                <strong className="text-slate-900">Salin Kode Code.gs</strong> di bawah, simpan (<span className="font-mono">Ctrl+S</span>), lalu pilih fungsi{' '}
+                <strong className="font-mono text-slate-900">inisialisasiDatabase</strong> dan klik{' '}
+                <strong className="text-slate-900">Jalankan (Run)</strong> sekali untuk memberi izin akses &amp; membuat 4 sheet database secara otomatis.
               </span>
             </li>
             <li className="flex gap-3">
@@ -408,7 +467,7 @@ export function IntegrationTab({
                 3
               </span>
               <span>
-                Klik <strong className="text-slate-900">Terapkan (Deploy) &gt; Deployment Baru &gt; Aplikasi Web</strong>. Pilih <em>Execute as</em>: <strong>Me</strong> dan <em>Who has access</em>: <strong>Anyone (Siapa saja)</strong>, lalu beri izin akses.
+                Klik <strong className="text-slate-900">Terapkan (Deploy) &gt; Deployment Baru &gt; Aplikasi Web</strong>. Setel <em>Execute as</em>: <strong>Me</strong> dan <em>Who has access</em>: <strong>Anyone (Siapa saja)</strong>.
               </span>
             </li>
             <li className="flex gap-3">
@@ -416,10 +475,38 @@ export function IntegrationTab({
                 4
               </span>
               <span>
-                Salin URL Web App berakhiran <span className="font-mono">/exec</span> ke kolom di sebelah kiri lalu klik <strong className="text-slate-900">Simpan &amp; Uji Koneksi</strong>. Jika ada penambahan jenis layanan di kemudian hari, perubahan otomatis tersimpan langsung ke sheet <span className="font-mono">Jenis_Layanan</span>.
+                Salin URL Web App berakhiran <span className="font-mono">/exec</span> ke kolom sebelah kiri lalu klik <strong className="text-slate-900">Simpan &amp; Uji Koneksi</strong>.
               </span>
             </li>
           </ol>
+        </div>
+      </div>
+
+      {/* GitHub Pages & Global Multi-Computer Auto-Connection Card */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy-900 text-amber-300">
+              <Globe className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                Deploy Online di GitHub Pages &amp; Akses Dari Komputer Mana Pun
+              </h3>
+              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600">
+                Aplikasi ini telah dikonfigurasi siap deploy ke <strong>GitHub Pages</strong> (termasuk workflow otomatis <span className="font-mono">.github/workflows/deploy.yml</span>). Agar setiap komputer dan HP yang membuka link GitHub Pages otomatis tersambung ke Google Spreadsheet tanpa input ulang URL, unduh file <span className="font-mono">config.json</span> lalu simpan di folder <span className="font-mono">public/config.json</span> pada repositori GitHub Anda (atau atur variabel <span className="font-mono">VITE_APPS_SCRIPT_URL</span> di GitHub Actions Variables).
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleDownloadGitHubConfig}
+            className="inline-flex items-center gap-2 rounded-xl bg-navy-900 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-navy-800 whitespace-nowrap shrink-0"
+          >
+            <Download className="h-4 w-4 text-amber-300" />
+            <span>Unduh config.json untuk GitHub</span>
+          </button>
         </div>
       </div>
 
@@ -433,7 +520,7 @@ export function IntegrationTab({
                 Kode Google Apps Script (Code.gs) — Siap Salin ke Spreadsheet
               </h3>
               <p className="text-xs text-slate-500">
-                Otomatis menyertakan {jenisLayanan.length} jenis layanan aktif, penguncian antrean (<span className="font-mono">LockService</span>), serta sinkronisasi dua arah GET &amp; POST
+                Otomatis menyertakan {jenisLayanan.length} jenis layanan aktif, fungsi <span className="font-mono">inisialisasiDatabase()</span>, pencegahan duplikasi antrean, serta sinkronisasi dua arah GET &amp; POST
               </p>
             </div>
           </div>

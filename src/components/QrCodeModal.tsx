@@ -45,9 +45,12 @@ export function QrCodeModal({
 
   const handlePrint = () => {
     const svgHtml = qrContainerRef.current?.innerHTML || '';
-    const absLogo = /^https?:\/\//i.test(logoSrc)
-      ? logoSrc
-      : `${window.location.origin}${logoSrc.startsWith('/') ? '' : '/'}${logoSrc}`;
+    let absLogo = logoSrc;
+    try {
+      absLogo = new URL(logoSrc, window.location.href).toString();
+    } catch {
+      absLogo = logoSrc;
+    }
 
     const html = `<!doctype html>
 <html lang="id">
