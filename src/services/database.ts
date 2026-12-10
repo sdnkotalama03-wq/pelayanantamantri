@@ -1,10 +1,8 @@
 import {
   DEFAULT_BACKGROUND_URL,
-  DEFAULT_DEMO_ADMINS,
   DEFAULT_JENIS_LAYANAN,
   DEFAULT_LOGO_URL,
   DEFAULT_PENGATURAN,
-  buildInitialDemoLayanan,
 } from '../data/defaults';
 import type {
   AdminUser,
@@ -16,19 +14,17 @@ import type {
   NewLayananPayload,
   PengaturanTampilan,
   ServiceStatus,
-  StoredDemoAdmin,
 } from '../types';
 
-const STORAGE_APPS_SCRIPT_URL = 'tamantri_apps_script_url';
-const STORAGE_SPREADSHEET_URL = 'tamantri_spreadsheet_url';
-const STORAGE_DEMO_DB = 'tamantri_demo_db_v1';
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbxKhEsiFFRqv6jys5Kh4IZy4dLwPhTpPZ91jv30vzbugLi1-In2ijYSwmEJnNePj9Kg/exec';
 
-interface DemoDbShape {
-  pengaturan: PengaturanTampilan;
-  jenisLayanan: JenisLayanan[];
-  dataLayanan: DataLayanan[];
-  admins: StoredDemoAdmin[];
-}
+const ENV_APPS_SCRIPT_URL = (import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
+const ENV_SPREADSHEET_URL = (import.meta.env.VITE_SPREADSHEET_URL || '').trim();
+
+let activeAppsScriptUrl = ENV_APPS_SCRIPT_URL || DEFAULT_APPS_SCRIPT_URL;
+let activeSpreadsheetUrl = ENV_SPREADSHEET_URL;
+let runtimeConfigPromise: Promise<void> | null = null;
 
 function nowFormatted(): string {
   const d = new Date();
@@ -44,17 +40,16 @@ function generateTicketId(existingCount: number): string {
   return `TM-${ymd}-${seq}`;
 }
 
-const ENV_APPS_SCRIPT_URL = (import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
-const ENV_SPREADSHEET_URL = (import.meta.env.VITE_SPREADSHEET_URL || '').trim();
-
-let runtimeAppsScriptUrl = '';
-let runtimeSpreadsheetUrl = '';
-let runtimeConfigPromise: Promise<void> | null = null;
+function isValidAppsScriptExecUrl(url: string): boolean {
+  return (
+    /^https:\/\/script\.google\.com\//i.test(url) &&
+    !url.endsWith('/dev')
+  );
+}
 
 /**
- * Loads optional global /config.json bundled in public/config.json so that
- * any computer or smartphone opening a GitHub Pages deployment automatically
- * connects to the school's Google Spreadsheet without local setup.
+ * Loads optional global public/config.json at startup so deployed builds can
+ * override the Apps Script Web App URL or Spreadsheet link without rebuilding.
  */
 export async function loadRuntimeConfig(): Promise<void> {
   if (runtimeConfigPromise) return runtimeConfigPromise;
@@ -78,22 +73,18 @@ export async function loadRuntimeConfig(): Promise<void> {
           spreadsheetUrl?: string;
         };
         const candidateScript = String(data?.appsScriptUrl || '').trim();
-        if (
-          candidateScript &&
-          /^https:\/\/script\.google\.com\//i.test(candidateScript) &&
-          !candidateScript.endsWith('/dev')
-        ) {
-          runtimeAppsScriptUrl = candidateScript;
+        if (candidateScript && isValidAppsScriptExecUrl(candidateScript)) {
+          activeAppsScriptUrl = candidateScript;
         }
         const candidateSheet = String(data?.spreadsheetUrl || '').trim();
         if (candidateSheet) {
-          runtimeSpreadsheetUrl = candidateSheet;
+          activeSpreadsheetUrl = candidateSheet;
         }
       } finally {
         window.clearTimeout(timer);
       }
     } catch {
-      // Optional config.json may not exist or be empty; continue cleanly
+      // Fallback safely to DEFAULT_APPS_SCRIPT_URL
     }
   })();
 
@@ -104,66 +95,31 @@ export function syncAppsScriptUrlFromLocation(): string {
   try {
     const params = new URLSearchParams(window.location.search);
     const paramUrl = (params.get('api') || params.get('script') || '').trim();
-    if (
-      paramUrl &&
-      /^https:\/\/script\.google\.com\//i.test(paramUrl) &&
-      !paramUrl.endsWith('/dev')
-    ) {
-      localStorage.setItem(STORAGE_APPS_SCRIPT_URL, paramUrl);
+    if (paramUrl && isValidAppsScriptExecUrl(paramUrl)) {
+      activeAppsScriptUrl = paramUrl;
       return paramUrl;
     }
   } catch {
-    // Ignore URL / storage errors
+    // Ignore URL parsing issues
   }
   return getStoredAppsScriptUrl();
 }
 
 export function getStoredAppsScriptUrl(): string {
-  try {
-    const stored = (localStorage.getItem(STORAGE_APPS_SCRIPT_URL) || '').trim();
-    if (stored) return stored;
-  } catch {
-    // Ignore storage errors
-  }
-  if (runtimeAppsScriptUrl) return runtimeAppsScriptUrl;
-  return ENV_APPS_SCRIPT_URL;
+  return activeAppsScriptUrl || ENV_APPS_SCRIPT_URL || DEFAULT_APPS_SCRIPT_URL;
 }
 
 export function setStoredAppsScriptUrl(url: string): void {
-  try {
-    const trimmed = url.trim();
-    if (trimmed) {
-      localStorage.setItem(STORAGE_APPS_SCRIPT_URL, trimmed);
-    } else {
-      localStorage.removeItem(STORAGE_APPS_SCRIPT_URL);
-    }
-  } catch {
-    // Ignore storage quota errors
-  }
+  const trimmed = url.trim();
+  activeAppsScriptUrl = trimmed || DEFAULT_APPS_SCRIPT_URL;
 }
 
 export function getStoredSpreadsheetUrl(): string {
-  try {
-    const stored = (localStorage.getItem(STORAGE_SPREADSHEET_URL) || '').trim();
-    if (stored) return stored;
-  } catch {
-    // Ignore storage errors
-  }
-  if (runtimeSpreadsheetUrl) return runtimeSpreadsheetUrl;
-  return ENV_SPREADSHEET_URL;
+  return activeSpreadsheetUrl;
 }
 
 export function setStoredSpreadsheetUrl(url: string): void {
-  try {
-    const trimmed = url.trim();
-    if (trimmed) {
-      localStorage.setItem(STORAGE_SPREADSHEET_URL, trimmed);
-    } else {
-      localStorage.removeItem(STORAGE_SPREADSHEET_URL);
-    }
-  } catch {
-    // Ignore storage quota errors
-  }
+  activeSpreadsheetUrl = url.trim();
 }
 
 export function normalizeSpreadsheetLink(input: string): string {
@@ -172,56 +128,11 @@ export function normalizeSpreadsheetLink(input: string): string {
   if (val.startsWith('http://') || val.startsWith('https://')) {
     return val;
   }
-  // Treat plain Google Sheet ID as direct docs.google.com link
   return `https://docs.google.com/spreadsheets/d/${encodeURIComponent(val)}/edit`;
 }
 
 export function getConnectionMode(): ConnectionMode {
-  return getStoredAppsScriptUrl() ? 'spreadsheet' : 'demo';
-}
-
-function readDemoDb(): DemoDbShape {
-  try {
-    const raw = localStorage.getItem(STORAGE_DEMO_DB);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<DemoDbShape>;
-      return {
-        pengaturan: {
-          judul: parsed.pengaturan?.judul || DEFAULT_PENGATURAN.judul,
-          subjudul: parsed.pengaturan?.subjudul || DEFAULT_PENGATURAN.subjudul,
-          logo_url: parsed.pengaturan?.logo_url || DEFAULT_LOGO_URL,
-          background_url: parsed.pengaturan?.background_url || DEFAULT_BACKGROUND_URL,
-          qr_guest_url: parsed.pengaturan?.qr_guest_url || '',
-        },
-        jenisLayanan:
-          Array.isArray(parsed.jenisLayanan) && parsed.jenisLayanan.length > 0
-            ? parsed.jenisLayanan
-            : DEFAULT_JENIS_LAYANAN,
-        dataLayanan: Array.isArray(parsed.dataLayanan) ? parsed.dataLayanan : buildInitialDemoLayanan(),
-        admins:
-          Array.isArray(parsed.admins) && parsed.admins.length > 0 ? parsed.admins : DEFAULT_DEMO_ADMINS,
-      };
-    }
-  } catch {
-    // Reset corrupted state
-  }
-
-  const seeded: DemoDbShape = {
-    pengaturan: { ...DEFAULT_PENGATURAN },
-    jenisLayanan: [...DEFAULT_JENIS_LAYANAN],
-    dataLayanan: buildInitialDemoLayanan(),
-    admins: [...DEFAULT_DEMO_ADMINS],
-  };
-  writeDemoDb(seeded);
-  return seeded;
-}
-
-function writeDemoDb(db: DemoDbShape): void {
-  try {
-    localStorage.setItem(STORAGE_DEMO_DB, JSON.stringify(db));
-  } catch {
-    // Ignore storage errors
-  }
+  return 'spreadsheet';
 }
 
 function normalizeStatus(raw: unknown): ServiceStatus {
@@ -287,10 +198,9 @@ function normalizeSnapshot(raw: Partial<DatabaseSnapshot>): DatabaseSnapshot {
 }
 
 /**
- * Fetch wrapper tailored for Google Apps Script Web Apps:
- * - Always uses credentials: 'omit' to prevent multi-Google-account Chrome redirects to HTML login pages
- * - Enforces a clean timeout via AbortController so cold starts don't hang forever
- * - Produces clear Indonesian guidance for offline/network/CORS failures
+ * Online fetch() helper tailored for Google Apps Script Web Apps:
+ * - Uses credentials: 'omit' to prevent multi-Google-account Chrome redirects to HTML login pages
+ * - Enforces a clean timeout via AbortController so cold starts do not hang
  */
 async function fetchAppsScriptWithTimeout(
   url: string,
@@ -299,7 +209,7 @@ async function fetchAppsScriptWithTimeout(
 ): Promise<Response> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error(
-      'Perangkat sedang offline. Periksa koneksi internet Anda lalu coba kirim kembali.'
+      'Perangkat sedang offline. Periksa koneksi internet Anda lalu coba kembali.'
     );
   }
 
@@ -336,13 +246,14 @@ async function postToAppsScript<T = Record<string, unknown>>(
   url: string,
   payload: Record<string, unknown>
 ): Promise<T> {
-  if (url.endsWith('/dev')) {
+  const targetUrl = url.trim() || getStoredAppsScriptUrl();
+  if (targetUrl.endsWith('/dev')) {
     throw new Error(
       'URL Apps Script berakhiran /dev tidak dapat diakses publik. Gunakan URL deployment resmi yang berakhiran /exec.'
     );
   }
 
-  const response = await fetchAppsScriptWithTimeout(url, {
+  const response = await fetchAppsScriptWithTimeout(targetUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'text/plain;charset=utf-8',
@@ -371,24 +282,11 @@ async function postToAppsScript<T = Record<string, unknown>>(
   return parsed as T;
 }
 
+/**
+ * Reads the complete database snapshot online from Google Apps Script via HTTP GET.
+ */
 export async function fetchDatabase(overrideUrl?: string): Promise<DatabaseSnapshot> {
-  const url = (overrideUrl !== undefined ? overrideUrl : getStoredAppsScriptUrl()).trim();
-
-  if (!url) {
-    const db = readDemoDb();
-    return normalizeSnapshot({
-      status: 'success',
-      spreadsheetUrl: getStoredSpreadsheetUrl(),
-      pengaturan: db.pengaturan,
-      jenisLayanan: db.jenisLayanan,
-      dataLayanan: db.dataLayanan,
-      admins: db.admins.map(({ User_ID, Nama_Lengkap, Jabatan }) => ({
-        User_ID,
-        Nama_Lengkap,
-        Jabatan,
-      })),
-    });
-  }
+  const url = (overrideUrl?.trim() || getStoredAppsScriptUrl()).trim();
 
   if (url.endsWith('/dev')) {
     throw new Error(
@@ -427,61 +325,8 @@ export async function fetchDatabase(overrideUrl?: string): Promise<DatabaseSnaps
   return normalizeSnapshot(parsed);
 }
 
-export function getLocalDemoRecordCount(): number {
-  try {
-    const raw = localStorage.getItem(STORAGE_DEMO_DB);
-    if (!raw) return 0;
-    const parsed = JSON.parse(raw) as Partial<DemoDbShape>;
-    return Array.isArray(parsed.dataLayanan) ? parsed.dataLayanan.length : 0;
-  } catch {
-    return 0;
-  }
-}
-
-export async function pushLocalDemoToSpreadsheet(targetUrl?: string): Promise<number> {
-  const url = (targetUrl || getStoredAppsScriptUrl()).trim();
-  if (!url) throw new Error('URL Google Apps Script belum diisi.');
-
-  const demoDb = readDemoDb();
-  if (demoDb.dataLayanan.length === 0) {
-    throw new Error('Tidak ada data lokal untuk dikirim ke Spreadsheet.');
-  }
-
-  const records: ImportRecordInput[] = demoDb.dataLayanan.map((r) => ({
-    Waktu: r.Waktu,
-    Nama_Lengkap: r.Nama_Lengkap,
-    Alamat: r.Alamat,
-    No_HP: r.No_HP,
-    Jenis_Layanan: r.Jenis_Layanan,
-    Tujuan: r.Tujuan,
-    Status: r.Status,
-  }));
-
-  const res = await postToAppsScript<{ imported?: number }>(url, {
-    action: 'impor_data',
-    records,
-  });
-
-  return typeof res.imported === 'number' ? res.imported : records.length;
-}
-
 export async function loginAdmin(userId: string, password: string): Promise<AdminUser> {
   const url = getStoredAppsScriptUrl();
-
-  if (!url) {
-    const db = readDemoDb();
-    const matched = db.admins.find(
-      (a) => a.User_ID.toLowerCase() === userId.trim().toLowerCase() && a.Password === password
-    );
-    if (!matched) {
-      throw new Error('User ID atau kata sandi tidak sesuai.');
-    }
-    return {
-      User_ID: matched.User_ID,
-      Nama_Lengkap: matched.Nama_Lengkap,
-      Jabatan: matched.Jabatan,
-    };
-  }
 
   const res = await postToAppsScript<{
     status: string;
@@ -511,23 +356,6 @@ export async function loginAdmin(userId: string, password: string): Promise<Admi
 export async function submitGuestLayanan(payload: NewLayananPayload): Promise<DataLayanan> {
   const url = getStoredAppsScriptUrl();
 
-  if (!url) {
-    const db = readDemoDb();
-    const record: DataLayanan = {
-      ID_Tiket: generateTicketId(db.dataLayanan.length),
-      Waktu: nowFormatted(),
-      Nama_Lengkap: payload.nama.trim(),
-      Alamat: payload.alamat.trim(),
-      No_HP: payload.noHp.trim() || '-',
-      Jenis_Layanan: payload.jenisLayanan,
-      Tujuan: payload.tujuan.trim(),
-      Status: 'Menunggu',
-    };
-    db.dataLayanan = [record, ...db.dataLayanan];
-    writeDemoDb(db);
-    return record;
-  }
-
   const requestBody = {
     action: 'tambah_layanan',
     nama: payload.nama.trim(),
@@ -553,8 +381,7 @@ export async function submitGuestLayanan(payload: NewLayananPayload): Promise<Da
     res = await postToAppsScript<SubmitRes>(url, requestBody);
   } catch (firstErr) {
     const msg = firstErr instanceof Error ? firstErr.message : '';
-    const isTransient =
-      /timeout|menjangkau|HTTP 5\d\d|HTTP 429|sibuk/i.test(msg);
+    const isTransient = /timeout|menjangkau|HTTP 5\d\d|HTTP 429|sibuk/i.test(msg);
     if (!isTransient || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       throw firstErr;
     }
@@ -579,16 +406,6 @@ export async function submitGuestLayanan(payload: NewLayananPayload): Promise<Da
 
 export async function updateStatusLayanan(idTiket: string, statusBaru: ServiceStatus): Promise<void> {
   const url = getStoredAppsScriptUrl();
-
-  if (!url) {
-    const db = readDemoDb();
-    const idx = db.dataLayanan.findIndex((item) => item.ID_Tiket === idTiket);
-    if (idx === -1) throw new Error('Data layanan tidak ditemukan.');
-    db.dataLayanan[idx] = { ...db.dataLayanan[idx], Status: statusBaru };
-    writeDemoDb(db);
-    return;
-  }
-
   await postToAppsScript(url, {
     action: 'update_status_layanan',
     idTiket,
@@ -600,21 +417,6 @@ export async function addJenisLayanan(namaLayanan: string): Promise<JenisLayanan
   const trimmed = namaLayanan.trim();
   if (!trimmed) throw new Error('Nama jenis layanan tidak boleh kosong.');
   const url = getStoredAppsScriptUrl();
-
-  if (!url) {
-    const db = readDemoDb();
-    if (db.jenisLayanan.some((j) => j.Nama_Layanan.toLowerCase() === trimmed.toLowerCase())) {
-      throw new Error('Jenis layanan tersebut sudah terdaftar.');
-    }
-    const created: JenisLayanan = {
-      ID: `LYN-${String(Date.now()).slice(-4)}`,
-      Nama_Layanan: trimmed,
-      Status: 'Aktif',
-    };
-    db.jenisLayanan = [...db.jenisLayanan, created];
-    writeDemoDb(db);
-    return created;
-  }
 
   const res = await postToAppsScript<{ data?: JenisLayanan }>(url, {
     action: 'tambah_jenis_layanan',
@@ -632,14 +434,6 @@ export async function addJenisLayanan(namaLayanan: string): Promise<JenisLayanan
 
 export async function deleteJenisLayanan(id: string): Promise<void> {
   const url = getStoredAppsScriptUrl();
-
-  if (!url) {
-    const db = readDemoDb();
-    db.jenisLayanan = db.jenisLayanan.filter((j) => j.ID !== id);
-    writeDemoDb(db);
-    return;
-  }
-
   await postToAppsScript(url, {
     action: 'hapus_jenis_layanan',
     id,
@@ -662,25 +456,6 @@ export async function addAdminAccount(payload: {
   }
 
   const url = getStoredAppsScriptUrl();
-
-  if (!url) {
-    const db = readDemoDb();
-    if (db.admins.some((a) => a.User_ID.toLowerCase() === userId.toLowerCase())) {
-      throw new Error('User ID sudah digunakan. Pilih User ID lainnya.');
-    }
-    db.admins = [
-      ...db.admins,
-      {
-        User_ID: userId,
-        Password: password,
-        Nama_Lengkap: namaLengkap,
-        Jabatan: jabatan,
-      },
-    ];
-    writeDemoDb(db);
-    return;
-  }
-
   await postToAppsScript(url, {
     action: 'tambah_admin',
     userId,
@@ -692,17 +467,6 @@ export async function addAdminAccount(payload: {
 
 export async function deleteAdminAccount(userId: string): Promise<void> {
   const url = getStoredAppsScriptUrl();
-
-  if (!url) {
-    const db = readDemoDb();
-    if (db.admins.length <= 1) {
-      throw new Error('Tidak dapat menghapus admin terakhir. Minimal harus tersisa 1 akun admin.');
-    }
-    db.admins = db.admins.filter((a) => a.User_ID !== userId);
-    writeDemoDb(db);
-    return;
-  }
-
   await postToAppsScript(url, {
     action: 'hapus_admin',
     userId,
@@ -719,14 +483,6 @@ export async function updateTampilan(pengaturan: PengaturanTampilan): Promise<vo
   };
 
   const url = getStoredAppsScriptUrl();
-
-  if (!url) {
-    const db = readDemoDb();
-    db.pengaturan = clean;
-    writeDemoDb(db);
-    return;
-  }
-
   await postToAppsScript(url, {
     action: 'update_tampilan',
     pengaturan: clean,
@@ -736,24 +492,6 @@ export async function updateTampilan(pengaturan: PengaturanTampilan): Promise<vo
 export async function importLayananRecords(records: ImportRecordInput[]): Promise<number> {
   if (!records.length) throw new Error('Tidak ada data untuk diimpor.');
   const url = getStoredAppsScriptUrl();
-
-  if (!url) {
-    const db = readDemoDb();
-    const baseCount = db.dataLayanan.length;
-    const mapped: DataLayanan[] = records.map((r, idx) => ({
-      ID_Tiket: generateTicketId(baseCount + idx),
-      Waktu: r.Waktu?.trim() || nowFormatted(),
-      Nama_Lengkap: r.Nama_Lengkap.trim(),
-      Alamat: r.Alamat.trim() || '-',
-      No_HP: r.No_HP?.trim() || '-',
-      Jenis_Layanan: r.Jenis_Layanan.trim() || 'Layanan Lainnya',
-      Tujuan: r.Tujuan.trim() || '-',
-      Status: normalizeStatus(r.Status || 'Selesai'),
-    }));
-    db.dataLayanan = [...mapped, ...db.dataLayanan];
-    writeDemoDb(db);
-    return mapped.length;
-  }
 
   const res = await postToAppsScript<{ imported?: number }>(url, {
     action: 'impor_data',
@@ -786,16 +524,10 @@ export interface FullSyncResult {
 
 /**
  * Verifies real-time two-way connectivity (GET read + POST ping write channel)
- * against the configured Google Apps Script Web App.
+ * against the active Google Apps Script Web App.
  */
 export async function verifySpreadsheetFlow(): Promise<SpreadsheetVerificationResult> {
   const url = getStoredAppsScriptUrl();
-  if (!url) {
-    throw new Error(
-      'URL Web App Google Apps Script belum diatur. Masukkan URL pada menu Apps Script & Kode GS terlebih dahulu.'
-    );
-  }
-
   const snapshot = await fetchDatabase(url);
   let writeOk = true;
   let serverTime = nowFormatted();
@@ -809,7 +541,6 @@ export async function verifySpreadsheetFlow(): Promise<SpreadsheetVerificationRe
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
-    // Older deployed Code.gs might not have 'ping' action yet, but responding JSON still confirms POST works
     if (!msg.toLowerCase().includes('aksi tidak dikenali')) {
       writeOk = false;
     }
@@ -831,25 +562,17 @@ export async function verifySpreadsheetFlow(): Promise<SpreadsheetVerificationRe
 }
 
 /**
- * Pushes all current app records (plus any unsynced local demo records), service types,
- * and appearance settings to Google Spreadsheet without duplicating existing ID_Tiket rows,
- * then fetches back the authoritative live snapshot from Google Spreadsheet.
+ * Synchronizes current in-memory data with Google Spreadsheet via POST and
+ * pulls back the authoritative live snapshot via GET.
  */
 export async function syncAllDataToSpreadsheet(
   currentSnapshot: DatabaseSnapshot
 ): Promise<FullSyncResult> {
   const url = getStoredAppsScriptUrl();
-  if (!url) {
-    throw new Error(
-      'URL Web App Google Apps Script belum diatur. Hubungkan Apps Script terlebih dahulu pada menu Apps Script & Kode GS.'
-    );
-  }
 
-  // Merge current in-memory records with any local demo records without duplicate ID_Tiket
-  const demoDb = readDemoDb();
   const seenTickets = new Set<string>();
   const combinedLayanan: DataLayanan[] = [];
-  for (const item of [...currentSnapshot.dataLayanan, ...demoDb.dataLayanan]) {
+  for (const item of currentSnapshot.dataLayanan) {
     const key = item.ID_Tiket.trim();
     if (key && !seenTickets.has(key)) {
       seenTickets.add(key);
@@ -859,7 +582,7 @@ export async function syncAllDataToSpreadsheet(
 
   const seenJenis = new Set<string>();
   const combinedJenis: JenisLayanan[] = [];
-  for (const j of [...currentSnapshot.jenisLayanan, ...demoDb.jenisLayanan]) {
+  for (const j of currentSnapshot.jenisLayanan) {
     const key = j.Nama_Layanan.trim().toLowerCase();
     if (key && !seenJenis.has(key)) {
       seenJenis.add(key);
@@ -887,7 +610,6 @@ export async function syncAllDataToSpreadsheet(
     if (res.serverTime) serverTime = res.serverTime;
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
-    // Graceful fallback for older Code.gs deployments that don't have sinkron_penuh yet
     if (!msg.toLowerCase().includes('aksi tidak dikenali')) {
       throw err;
     }
@@ -924,7 +646,6 @@ export async function syncAllDataToSpreadsheet(
     await updateTampilan(currentSnapshot.pengaturan);
   }
 
-  // Pull back authoritative fresh snapshot from Google Spreadsheet to confirm flow
   const freshSnapshot = await fetchDatabase(url);
   return {
     addedLayanan,
@@ -933,4 +654,3 @@ export async function syncAllDataToSpreadsheet(
     serverTime,
   };
 }
-

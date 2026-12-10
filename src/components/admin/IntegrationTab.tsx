@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  CloudUpload,
   Code2,
   Copy,
   Database,
@@ -14,16 +13,15 @@ import {
   Link2,
   Loader2,
   RefreshCw,
-  Unlink,
+  RotateCcw,
 } from 'lucide-react';
 import { buildAppsScriptCode, extractSpreadsheetId } from '../../data/defaults';
 import {
+  DEFAULT_APPS_SCRIPT_URL,
   fetchDatabase,
-  getLocalDemoRecordCount,
   getStoredAppsScriptUrl,
   getStoredSpreadsheetUrl,
   normalizeSpreadsheetLink,
-  pushLocalDemoToSpreadsheet,
   setStoredAppsScriptUrl,
   setStoredSpreadsheetUrl,
 } from '../../services/database';
@@ -48,7 +46,6 @@ export function IntegrationTab({
   const [scriptUrl, setScriptUrl] = useState(getStoredAppsScriptUrl());
   const [sheetInput, setSheetInput] = useState(getStoredSpreadsheetUrl() || spreadsheetUrl || '');
   const [testing, setTesting] = useState(false);
-  const [pushingLocal, setPushingLocal] = useState(false);
   const [testSummary, setTestSummary] = useState<{
     ok: boolean;
     message: string;
@@ -68,30 +65,12 @@ export function IntegrationTab({
     [jenisLayanan, effectiveSheetTarget]
   );
   const normalizedSheetHref = normalizeSpreadsheetLink(effectiveSheetTarget);
-  const localRecordCount = getLocalDemoRecordCount();
+  const isCustomScriptUrl = scriptUrl.trim() !== DEFAULT_APPS_SCRIPT_URL;
 
   const handleSaveAndTest = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmedScript = scriptUrl.trim();
+    const trimmedScript = scriptUrl.trim() || DEFAULT_APPS_SCRIPT_URL;
     const trimmedSheet = sheetInput.trim();
-
-    if (!trimmedScript) {
-      setStoredAppsScriptUrl('');
-      setStoredSpreadsheetUrl(trimmedSheet);
-      const demoSnapshot = await fetchDatabase('');
-      onConnectedSnapshot(demoSnapshot);
-      setTestSummary({
-        ok: true,
-        message: 'URL Apps Script dikosongkan. Aplikasi berjalan pada Mode Demo Lokal.',
-        counts: {
-          layanan: demoSnapshot.dataLayanan.length,
-          jenis: demoSnapshot.jenisLayanan.length,
-          admins: demoSnapshot.admins.length,
-        },
-      });
-      onNotify('info', 'Mode Demo Lokal Aktif', 'Data tersimpan secara lokal pada peramban ini.');
-      return;
-    }
 
     if (!trimmedScript.startsWith('https://script.google.com/')) {
       onNotify(
@@ -115,6 +94,7 @@ export function IntegrationTab({
     setTestSummary(null);
     try {
       const snapshot = await fetchDatabase(trimmedScript);
+      setScriptUrl(trimmedScript);
       setStoredAppsScriptUrl(trimmedScript);
       if (trimmedSheet) {
         setStoredSpreadsheetUrl(trimmedSheet);
@@ -127,7 +107,7 @@ export function IntegrationTab({
       setTestSummary({
         ok: true,
         message:
-          'Koneksi dua arah berhasil! Setiap penambahan layanan, perubahan status, dan pengaturan kini otomatis tersinkron ke Google Spreadsheet.',
+          'Koneksi API online berhasil! Seluruh data layanan, jenis layanan, tracing, dan pengaturan dibaca (GET) dan disimpan (POST) langsung ke Google Spreadsheet.',
         counts: {
           layanan: snapshot.dataLayanan.length,
           jenis: snapshot.jenisLayanan.length,
@@ -148,44 +128,35 @@ export function IntegrationTab({
     }
   };
 
-  const handlePushLocalRecords = async () => {
-    const activeUrl = (scriptUrl.trim() || getStoredAppsScriptUrl()).trim();
-    if (!activeUrl) {
-      onNotify('error', 'URL Apps Script Kosong', 'Hubungkan URL Web App terlebih dahulu.');
-      return;
-    }
-
-    setPushingLocal(true);
+  const handleResetDefaultUrl = async () => {
+    setTesting(true);
+    setTestSummary(null);
     try {
-      const pushed = await pushLocalDemoToSpreadsheet(activeUrl);
-      const fresh = await fetchDatabase(activeUrl);
-      onConnectedSnapshot(fresh);
-      onNotify(
-        'success',
-        'Data Lokal Terkirim ke Spreadsheet',
-        `${pushed} data layanan lokal telah ditambahkan ke sheet Data_Layanan.`
-      );
+      setScriptUrl(DEFAULT_APPS_SCRIPT_URL);
+      setStoredAppsScriptUrl(DEFAULT_APPS_SCRIPT_URL);
+      const snapshot = await fetchDatabase(DEFAULT_APPS_SCRIPT_URL);
+      if (snapshot.spreadsheetUrl) {
+        setSheetInput(snapshot.spreadsheetUrl);
+        setStoredSpreadsheetUrl(snapshot.spreadsheetUrl);
+      }
+      onConnectedSnapshot(snapshot);
+      setTestSummary({
+        ok: true,
+        message: 'URL Web App dikembalikan ke endpoint utama Google Spreadsheet sekolah.',
+        counts: {
+          layanan: snapshot.dataLayanan.length,
+          jenis: snapshot.jenisLayanan.length,
+          admins: snapshot.admins.length,
+        },
+      });
+      onNotify('success', 'Endpoint Utama Aktif', 'Koneksi kembali ke Google Apps Script utama.');
     } catch (err) {
-      onNotify(
-        'error',
-        'Gagal Mengirim Data Lokal',
-        err instanceof Error ? err.message : 'Silakan coba kembali.'
-      );
+      const msg = err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script utama.';
+      setTestSummary({ ok: false, message: msg });
+      onNotify('error', 'Gagal Menghubungkan', msg);
     } finally {
-      setPushingLocal(false);
+      setTesting(false);
     }
-  };
-
-  const handleDisconnect = async () => {
-    setStoredAppsScriptUrl('');
-    setScriptUrl('');
-    const demoSnapshot = await fetchDatabase('');
-    onConnectedSnapshot(demoSnapshot);
-    setTestSummary({
-      ok: true,
-      message: 'Koneksi diputus. Aplikasi beralih ke Mode Demo Lokal.',
-    });
-    onNotify('info', 'Beralih ke Mode Demo Lokal', 'Koneksi Google Apps Script telah dihapus.');
   };
 
   const handleCopyScript = async () => {
@@ -366,14 +337,15 @@ export function IntegrationTab({
                 <span>{testing ? 'Menghubungkan...' : 'Simpan & Uji Koneksi'}</span>
               </button>
 
-              {connectionMode === 'spreadsheet' && (
+              {isCustomScriptUrl && (
                 <button
                   type="button"
-                  onClick={handleDisconnect}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  disabled={testing}
+                  onClick={handleResetDefaultUrl}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
                 >
-                  <Unlink className="h-3.5 w-3.5" />
-                  <span>Mode Demo</span>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Gunakan URL Utama</span>
                 </button>
               )}
             </div>
@@ -391,49 +363,27 @@ export function IntegrationTab({
             )}
           </div>
 
-          {connectionMode === 'spreadsheet' && (
-            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopyConnectedAppLink}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
-                >
-                  {copiedShareLink ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : (
-                    <Link2 className="h-3.5 w-3.5 text-navy-800" />
-                  )}
-                  <span>
-                    {copiedShareLink ? 'Link Tersalin' : 'Salin Link Auto-Koneksi Perangkat Lain'}
-                  </span>
-                </button>
-
-                {localRecordCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={pushingLocal}
-                    onClick={handlePushLocalRecords}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950 transition-colors hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap shrink-0"
-                  >
-                    {pushingLocal ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CloudUpload className="h-3.5 w-3.5 text-amber-700" />
-                    )}
-                    <span>
-                      {pushingLocal
-                        ? 'Mengirim...'
-                        : `Kirim ${localRecordCount} Data Lokal ke Sheet`}
-                    </span>
-                  </button>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyConnectedAppLink}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+              >
+                {copiedShareLink ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Link2 className="h-3.5 w-3.5 text-navy-800" />
                 )}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                QR Code Tamu otomatis menyertakan koneksi Spreadsheet ini.
-              </p>
+                <span>
+                  {copiedShareLink ? 'Link Tersalin' : 'Salin Link Auto-Koneksi Perangkat Lain'}
+                </span>
+              </button>
             </div>
-          )}
+            <p className="text-[11px] text-slate-500">
+              Seluruh penyimpanan data terhubung langsung secara online ke Google Spreadsheet.
+            </p>
+          </div>
         </form>
 
         {/* Short Sync Guide */}

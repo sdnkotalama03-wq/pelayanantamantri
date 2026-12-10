@@ -11,6 +11,7 @@ import {
   DEFAULT_PENGATURAN,
 } from './data/defaults';
 import {
+  DEFAULT_APPS_SCRIPT_URL,
   fetchDatabase,
   getConnectionMode,
   getStoredAppsScriptUrl,
@@ -85,7 +86,7 @@ export default function App() {
   const defaultGuestUrl = useMemo(() => {
     const base = `${window.location.origin}${window.location.pathname}?mode=tamu`;
     const activeApi = getStoredAppsScriptUrl();
-    if (connectionMode === 'spreadsheet' && activeApi) {
+    if (connectionMode === 'spreadsheet' && activeApi && activeApi !== DEFAULT_APPS_SCRIPT_URL) {
       return `${base}&api=${encodeURIComponent(activeApi)}`;
     }
     return base;

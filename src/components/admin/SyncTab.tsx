@@ -209,7 +209,7 @@ export function SyncTab({
               <div>
                 <p className="font-semibold">URL Google Apps Script Belum Terhubung</p>
                 <p className="mt-0.5 leading-relaxed text-amber-900">
-                  Aplikasi saat ini masih menyimpan data secara lokal (Mode Demo). Tempelkan URL Web App Google Apps Script (<span className="font-mono">/exec</span>) agar sinkronisasi online dan real-time berjalan otomatis.
+                  Periksa URL Web App Google Apps Script (<span className="font-mono">/exec</span>) agar sinkronisasi online dan real-time berjalan lancar.
                 </p>
               </div>
             </div>
